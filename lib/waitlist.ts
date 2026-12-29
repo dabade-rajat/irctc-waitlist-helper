@@ -1,6 +1,9 @@
 // The waitlist tools. seatChance counts how similar past bookings ended; history returns those bookings.
 // Every rule here is explained, with its reason, in docs/counting-rules.md.
-import { readCsv } from './data'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { parseCsv } from './data'
 
 export const TODAY = '2026-11-30' // the exercise's fixed "today"
 // ponytail: one festival window, for 2026 only. Add other years' dates when the data covers them.
@@ -46,9 +49,17 @@ export function periodOf(journeyDate: string): 'festival' | 'other' {
   return journeyDate >= FESTIVAL.start && journeyDate <= FESTIVAL.end ? 'festival' : 'other'
 }
 
-// A note we can read and that agrees with the outcome: still WL at chart, so the ticket was auto-cancelled.
+// The only note forms we accept, word for word, and only when they agree with the row: still WL at chart,
+// so the ticket was cancelled automatically. Fails closed: any other wording (a negation, a hedge,
+// extra text) leaves the row out.
+const AUTO_CANCEL_NOTE = /^After charting, it remained WL (\d+); the ticket was automatically cancelled\.$/
+const AUTO_CANCEL_SHORT = 'The ticket was automatically cancelled.'
+
 function noteExplainsOutcome(b: Booking): boolean {
-  return b.final_status === 'WL' && Number(b.wl_at_chart) > 0 && /apne aap cancel|auto[- ]?cancel/i.test(b.passenger_note)
+  if (b.final_status !== 'WL' || !(Number(b.wl_at_chart) > 0)) return false
+  const note = b.passenger_note.trim()
+  if (note === AUTO_CANCEL_SHORT) return true
+  return AUTO_CANCEL_NOTE.exec(note)?.[1] === b.wl_at_chart
 }
 
 function reasonToExclude(b: Booking, today: string): ExclusionReason | null {
@@ -78,11 +89,24 @@ export function classify(rows: Booking[], today = TODAY) {
   return { eligible, excluded }
 }
 
-let cached: Booking[] | undefined
-function eligibleFromFile(): Booking[] {
-  cached ??= classify(readCsv('irctc-sample-waitlist-history.csv') as Booking[]).eligible
-  return cached
+// The eligible rows and the hash of the exact bytes they came from. One snapshot serves a whole question,
+// so the cache key (hash) and the counts (eligible) always describe the same file contents.
+export type Snapshot = { hash: string; eligible: Booking[] }
+
+let last: Snapshot | undefined
+// Builds a snapshot from CSV bytes, re-parsing only when they differ from the last ones seen.
+export function snapshotOf(bytes: Buffer): Snapshot {
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+  if (last?.hash !== hash) last = { hash, eligible: classify(parseCsv(bytes.toString('utf8')) as Booking[]).eligible }
+  return last
 }
+
+// Reads the data file on every call (a few kB), so an edit takes effect in a running process. The path is
+// a literal so the build can trace exactly this file into the server bundle; tests use snapshotOf instead.
+export function loadSnapshot(): Snapshot {
+  return snapshotOf(readFileSync(path.join(process.cwd(), 'data', 'irctc-sample-waitlist-history.csv')))
+}
+const eligibleFromFile = () => loadSnapshot().eligible
 
 function lookup(q: Query, rows: Booking[]): Match & { rows: Booking[] } {
   const waitlistType = q.waitlistType.trim().toUpperCase()
