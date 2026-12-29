@@ -1,11 +1,34 @@
-// Reads the sample data in data/. The Define ticket turns this into real tools.
+// Reads the sample data in data/.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-// Returns the raw lines of a CSV in data/, header first.
-// TODO (Define ticket): parse quoted fields properly and return typed rows — a naive split(',')
-// breaks on fields that contain commas.
-export function readCsvLines(file: 'irctc-sample-waitlist-history.csv'): string[] {
-  const text = readFileSync(path.join(process.cwd(), 'data', file), 'utf8')
-  return text.split(/\r?\n/).filter((line) => line.trim() !== '')
+// Parses CSV text into one record per row, keyed by the header.
+// Handles quoted fields (commas, "" escapes, line breaks inside quotes) and CRLF line endings.
+export function parseCsv(text: string): Record<string, string>[] {
+  const table: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++ }
+      else if (c === '"') quoted = false
+      else field += c
+    } else if (c === '"') quoted = true
+    else if (c === ',') { row.push(field); field = '' }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++
+      row.push(field); field = ''
+      table.push(row); row = []
+    } else field += c
+  }
+  if (field !== '' || row.length) { row.push(field); table.push(row) }
+
+  const [header, ...lines] = table.filter((r) => r.some((f) => f.trim() !== ''))
+  return lines.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ''])))
+}
+
+export function readCsv(file: 'irctc-sample-waitlist-history.csv'): Record<string, string>[] {
+  return parseCsv(readFileSync(path.join(process.cwd(), 'data', file), 'utf8'))
 }
