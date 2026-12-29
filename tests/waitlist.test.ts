@@ -23,7 +23,7 @@ describe('parseCsv', () => {
 
   it('reads the B211 note whole', () => {
     const b211 = fileRows.find((b) => b.booking_id === 'B211')!
-    expect(b211.passenger_note).toBe('chart ke baad bhi WL 3 raha, ticket apne aap cancel ho gaya')
+    expect(b211.passenger_note).toBe('After charting, it remained WL 3; the ticket was automatically cancelled.')
     expect(b211.final_status).toBe('WL')
   })
 })
@@ -83,10 +83,39 @@ describe('counting rules', () => {
   })
 
   it('keeps an auto-cancel note that agrees with WL, leaves out other notes', () => {
-    const autoCancel = 'chart ke baad bhi WL 3 raha, ticket apne aap cancel ho gaya'
+    const autoCancel = 'After charting, it remained WL 3; the ticket was automatically cancelled.'
     expect(classify([row({ final_status: 'WL', wl_at_chart: '3', passenger_note: autoCancel })]).eligible).toHaveLength(1)
     expect(reasonFor([row({ booking_id: 'N1', final_status: 'CNF', passenger_note: autoCancel })], 'N1')).toEqual(['note'])
     expect(reasonFor([row({ booking_id: 'N2', passenger_note: 'booked twice by mistake' })], 'N2')).toEqual(['note'])
+  })
+
+  it('leaves out negated, hedged or mismatched auto-cancel notes', () => {
+    const wl3 = { final_status: 'WL', wl_at_chart: '3' }
+    const notes = [
+      'After charting, it remained WL 3; the ticket was not automatically cancelled.',
+      'After charting, it remained WL 3; the ticket was probably automatically cancelled.',
+      'After charting, it remained WL 3; the ticket was automatically cancelled. Then it was restored.',
+      'After charting, it remained WL 5; the ticket was automatically cancelled.',
+      'The ticket was not automatically cancelled.',
+      'The ticket was probably automatically cancelled.',
+      'The ticket was automatically cancelled. It was later confirmed.',
+    ]
+    for (const [i, note] of notes.entries()) {
+      expect(reasonFor([row({ booking_id: `X${i}`, ...wl3, passenger_note: note })], `X${i}`)).toEqual(['note'])
+    }
+  })
+
+  it('keeps the short form "The ticket was automatically cancelled." only on a WL row with chart WL above 0', () => {
+    const note = 'The ticket was automatically cancelled.'
+    expect(classify([row({ final_status: 'WL', wl_at_chart: '3', passenger_note: note })]).eligible).toHaveLength(1)
+    expect(reasonFor([row({ booking_id: 'S1', final_status: 'CNF', wl_at_chart: '0', passenger_note: note })], 'S1')).toEqual(['note'])
+    expect(reasonFor([row({ booking_id: 'S2', final_status: 'RAC', wl_at_chart: '0', passenger_note: note })], 'S2')).toEqual(['note'])
+    expect(reasonFor([row({ booking_id: 'S3', final_status: 'WL', wl_at_chart: '0', passenger_note: note })], 'S3')).toEqual(['note'])
+  })
+
+  it('keeps B211 from the file as WL with its auto-cancel note', () => {
+    const b211 = classify(fileRows).eligible.find((b) => b.booking_id === 'B211')
+    expect(b211).toMatchObject({ final_status: 'WL', wl_at_chart: '3' })
   })
 
   it('leaves out unknown statuses and bad waitlist numbers', () => {

@@ -25,9 +25,16 @@ Every rule is checked against the row's own values. No booking IDs are hard-code
 | **Note:** a `passenger_note` we can't confirm agrees with the outcome | A note can mean the row is wrong (for example, booked by mistake). We can't read every note, so we leave the row out rather than trust it. | none |
 | **Invalid:** a status other than `CNF`, `RAC` or `WL`, or a waitlist number that isn't a whole number from 1 | We can't place it in a group or an outcome. | none |
 
-One note is understood: a ticket cancelled automatically after the chart, when the row is `WL` with a waitlist number at chart above 0. That is the normal WL outcome, not a reason to leave the row out.
+Only two note forms are understood, and only word for word (surrounding spaces aside):
 
-**B211 is kept as WL.** Its note is *"chart ke baad bhi WL 3 raha, ticket apne aap cancel ho gaya"* ("even after the chart it stayed at WL 3, and the ticket was cancelled automatically"). This agrees with `wl_at_chart` 3 and `final_status` WL.
+- *"After charting, it remained WL N; the ticket was automatically cancelled."* where N equals `wl_at_chart`
+- *"The ticket was automatically cancelled."*
+
+Either way, the row must be `WL` with `wl_at_chart` above 0. That is the normal WL outcome, not a reason to leave the row out. Any other wording leaves the row out: a negation ("was not automatically cancelled"), a hedge ("probably"), extra text, a WL number that differs from `wl_at_chart`, or a contradictory status (CNF, RAC, or WL with chart WL 0).
+
+**Limitation:** this matching is deliberately narrow. A note that only contains the words "automatically cancelled" can mean the opposite, so substring matching would not fail closed. The cost is that a harmless note in other words, with different punctuation or capitals, or in another language, leaves its row out even when it agrees with the outcome. Add a new form here, with a test, only when it appears in the data.
+
+**B211 is kept as WL.** Its note is *"After charting, it remained WL 3; the ticket was automatically cancelled."* This agrees with `wl_at_chart` 3 and `final_status` WL.
 
 Result: 224 rows − 20 left out = **204 counted** (95 CNF, 23 RAC, 86 WL).
 

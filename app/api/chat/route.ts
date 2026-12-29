@@ -1,31 +1,28 @@
-// The app/api/chat route — the Connect ticket fills this in. It is a stub on purpose.
-//
-// Outline of what goes here (Vercel AI SDK + the free OpenRouter model):
-//
-//   import { convertToModelMessages, isStepCount, streamText, tool } from 'ai'
-//   import { createOpenRouter } from '@openrouter/ai-sdk-provider'
-//   import { z } from 'zod'
-//
-//   const openrouter = createOpenRouter({ apiKey: process.env.OPENROUTER_API_KEY })
-//
-//   const result = streamText({
-//     model: openrouter('openrouter/free'),
-//     instructions: '...your system prompt...',
-//     messages: await convertToModelMessages(messages),
-//     stopWhen: isStepCount(5), // without this it stops at the tool call and never writes a reply
-//     tools: {
-//       // TODO: the tools you wrote in the Define ticket (seatChance and history, from lib/waitlist.ts, every reply through lib/guardrail.ts),
-//       // each as tool({ description, inputSchema: z.object({ ... }), execute }), calling your code in lib/.
-//     },
-//   })
-//   const reply = await result.text // wait for the whole reply, check it, and only then send anything
-//
+// The chat route. Takes JSON { question } and returns JSON with only checked text (see lib/chat.ts):
+//   { status: 'answer', source, text } or { status: 'no_answer', reason, text }.
+// The whole model response is buffered on the server; nothing is streamed before it is checked.
 // The key is read here, on the server, and never sent to the browser.
+import { createOpenRouter } from '@openrouter/ai-sdk-provider'
+import { answerQuestion, type NoAnswerReason } from '../../../lib/chat'
 
-export async function POST() {
-  if (!process.env.OPENROUTER_API_KEY) {
-    return Response.json({ error: 'OPENROUTER_API_KEY is not set — see .env.example' }, { status: 500 })
+const MAX_QUESTION = 500
+const cache = new Map<string, string>() // per server instance; see docs/decisions.md
+
+const STATUS: Partial<Record<NoAnswerReason, number>> = { data_unavailable: 503, not_configured: 503, rate_limited: 429, model_unavailable: 502 }
+
+export async function POST(req: Request) {
+  const body: unknown = await req.json().catch(() => null)
+  const question = (body as { question?: unknown } | null)?.question
+  if (typeof question !== 'string' || !question.trim() || question.length > MAX_QUESTION) {
+    return Response.json({ error: `Send JSON { "question": "..." } with up to ${MAX_QUESTION} characters.` }, { status: 400 })
   }
-  // TODO (Connect ticket): replace this with the streamText call above.
-  return Response.json({ error: 'Not built yet' }, { status: 501 })
+
+  const result = await answerQuestion(question, {
+    cache,
+    model: () => {
+      const apiKey = process.env.OPENROUTER_API_KEY
+      return apiKey ? createOpenRouter({ apiKey })('openrouter/free') : undefined
+    },
+  })
+  return Response.json(result, { status: result.status === 'no_answer' ? (STATUS[result.reason] ?? 200) : 200 })
 }

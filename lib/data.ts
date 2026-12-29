@@ -29,6 +29,7 @@ export function parseCsv(text: string): Record<string, string>[] {
   return lines.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ''])))
 }
 
-export function readCsv(file: 'irctc-sample-waitlist-history.csv'): Record<string, string>[] {
-  return parseCsv(readFileSync(path.join(process.cwd(), 'data', file), 'utf8'))
+// The path is a literal (not built from `file`) so the build traces exactly this one file.
+export function readCsv(_file: 'irctc-sample-waitlist-history.csv'): Record<string, string>[] {
+  return parseCsv(readFileSync(path.join(process.cwd(), 'data', 'irctc-sample-waitlist-history.csv'), 'utf8'))
 }

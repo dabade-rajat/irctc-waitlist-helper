@@ -26,11 +26,11 @@ Node support: 22.12+ on 22, any 24, or 26+. Versions 23 and 25 are not supported
 
 ## Architecture
 
-- **Data layer (`lib/data.ts`):** `readCsv` reads from `process.cwd()/data` (server-only) and `parseCsv` handles quoted fields and CRLF. `lib/waitlist.ts` builds `seatChance`/`history` on top. Exclusion, grouping and widening rules live in `docs/counting-rules.md`; keep code, docs and `tests/waitlist.test.ts` in sync. CSV columns: `booking_id, train_no, train_name, from_stn, to_stn, journey_date, travel_class, quota, waitlist_type, booked_days_before, wl_at_booking, wl_at_chart, final_status, passenger_note`.
-- **Chat route (`app/api/chat/route.ts`):** the comment at the top of the file sketches the intended design with the AI SDK v7 API: `streamText` on `openrouter('openrouter/free')`, `convertToModelMessages`, and the tools defined with `tool({ description, inputSchema: z.object(...), execute })` that call into `lib/`. Two details are easy to miss:
-  - `stopWhen: isStepCount(5)` is required. Without it the model stops at the tool call and never writes a reply.
-  - The full reply is awaited (`await result.text`) and checked by `lib/guardrail.ts` **before** anything is sent to the client. Don't stream raw model output straight through.
-- **Key handling:** `OPENROUTER_API_KEY` is read only on the server. Free models have a daily limit, so a refused or rate-limited call should show the user a plain message.
+- **Data layer (`lib/data.ts`):** `parseCsv` handles quoted fields and CRLF. `lib/waitlist.ts` builds `seatChance`/`history` on top. Exclusion, grouping and widening rules live in `docs/counting-rules.md`; keep code, docs and `tests/waitlist.test.ts` in sync. CSV columns: `booking_id, train_no, train_name, from_stn, to_stn, journey_date, travel_class, quota, waitlist_type, booked_days_before, wl_at_booking, wl_at_chart, final_status, passenger_note`.
+- **Chat route:** `app/api/chat/route.ts` is thin; the logic is `answerQuestion` in `lib/chat.ts`, fail closed at every step: `lib/extract.ts` reads the trip with a small accepted grammar (refuses rather than infers), one `loadSnapshot()` gives both the cache key hash and the counts, `generateText` with `stopWhen: isStepCount(5)` and `maxRetries: 0`, every tool call is compared with the question (any mismatch or tool error poisons the turn), and only canonical text from `lib/guardrail.ts` or fixed `NO_ANSWER` text is ever returned. Read `docs/decisions.md` before changing any of it.
+- **Tests stay keyless:** model behaviour is mocked with `MockLanguageModelV4` from `ai/test`. Never call a real model in tests. Data-change tests use a fresh temp copy of the CSV via `snapshotOf`; never write to `data/`.
+- **Build tracing:** keep CSV paths in `readFileSync(path.join(process.cwd(), 'data', '<literal>'))` form. A variable path makes Turbopack trace the whole project.
+- **Key handling:** `OPENROUTER_API_KEY` is read only on the server.
 - **UI:** `app/page.tsx` is a placeholder. `@ai-sdk/react` is installed for the client chat hook.
 
 ## Handing in
